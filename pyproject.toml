@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sairento-step"
+version = "3.0.0"
+description = "Cross-platform persistence framework for authorised red teaming, labs and CTFs"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "EynaExp" }]
+dependencies = []
+
+[project.scripts]
+sairento = "sairento.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sairento*"]
+
+[tool.setuptools.package-data]
+sairento = ["assets/win_update/*"]
