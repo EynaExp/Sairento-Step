@@ -2,9 +2,11 @@
 
 from .accessibility import AccessibilityTechnique
 from .appinit import AppInitTechnique
+from .com_hijack import ComHijackTechnique
 from .env_var import EnvVarTechnique
 from .ifeo import IfeoTechnique
 from .netsh import NetshHelperTechnique
+from .onedrive_dll import OneDriveDllTechnique
 from .protocol_handler import ProtocolHandlerTechnique
 from .run_key import RunKeyHkcuTechnique, RunKeyHklmTechnique
 from .schtask import SchtaskTechnique
@@ -35,4 +37,6 @@ WINDOWS_TECHNIQUES = [
     NetshHelperTechnique(),
     AccessibilityTechnique(),
     WinUpdateInjectorTechnique(),
+    OneDriveDllTechnique(),
+    ComHijackTechnique(),
 ]

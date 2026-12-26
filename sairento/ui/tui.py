@@ -97,6 +97,8 @@ BEST_FOR = {
     "win-netsh": "loads with netsh (admin)",
     "win-accessibility": "Shift x5 backdoor (admin)",
     "win-update-injector": "fake Windows Update (admin)",
+    "win-onedrive-dll": "stealth, Office trigger",
+    "win-com-hijack": "right-click trigger (user)",
 }
 QUICK_PICKS = {"linux-shell-rc", "linux-cron-user", "win-run-hkcu", "win-schtask", "win-startup-folder"}
 

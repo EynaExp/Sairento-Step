@@ -40,9 +40,11 @@ EXPECTED_IDS = {
     "linux-xdg-autostart",
     "win-accessibility",
     "win-appinit",
+    "win-com-hijack",
     "win-env-var",
     "win-ifeo",
     "win-netsh",
+    "win-onedrive-dll",
     "win-protocol-handler",
     "win-run-hkcu",
     "win-run-hklm",
@@ -75,6 +77,19 @@ def write_shim(bindir: str, name: str, script: str) -> None:
     os.chmod(path, 0o755)
 
 
+# Extra parameters required by techniques whose identity params have no usable default.
+EXTRA_PARAMS = {
+    "win-onedrive-dll": {"dir": "C:\\OneDrive\\26.007.0112.0002"},
+    "win-com-hijack": {"clsid": "{B7C4A9F2-3D61-4E88-9A2C-5F1D0B7E4A63}"},
+}
+
+
+def resolve_with_extras(tech, raw):
+    merged = dict(raw)
+    merged.update(EXTRA_PARAMS.get(tech.id, {}))
+    return resolve_params(tech, merged)
+
+
 class RegistryTests(unittest.TestCase):
     def test_registry_ids(self):
         techs = get_techniques()
@@ -82,7 +97,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(set(ids), EXPECTED_IDS)
         self.assertEqual(len([t for t in techs if t.platform == "linux"]), 7)
-        self.assertEqual(len([t for t in techs if t.platform == "windows"]), 17)
+        self.assertEqual(len([t for t in techs if t.platform == "windows"]), 19)
 
     def test_every_technique_has_metadata(self):
         for tech in get_techniques():
@@ -129,7 +144,7 @@ class ScriptGenerationTests(unittest.TestCase):
 
     def test_preview_every_technique_and_action(self):
         for tech in get_techniques():
-            params, _ = resolve_params(tech, {"payload": "echo test-payload"})
+            params, _ = resolve_with_extras(tech, {"payload": "echo test-payload"})
             for action in ("install", "remove"):
                 script = preview_script(tech, action, params)
                 if tech.platform == "linux":
@@ -158,7 +173,7 @@ class ScriptGenerationTests(unittest.TestCase):
             if tech.id == "win-update-injector":
                 continue  # has dedicated artifact tests (needs mingw-w64)
             out_dir = os.path.join(self.tmp.name, tech.id)
-            params, _ = resolve_params(tech, {"payload": "echo test-payload"})
+            params, _ = resolve_with_extras(tech, {"payload": "echo test-payload"})
             written, errors, artifacts = write_scripts(tech, params, "both", out_dir)
             self.assertEqual(errors, [], tech.id)
             self.assertEqual(artifacts, [], tech.id)
@@ -400,6 +415,61 @@ class LegacyWindowsTechniqueTests(unittest.TestCase):
         self.assertTrue(any("run_as_system" in e for e in tech.validate(bad, "install")))
         bad2, _ = resolve_params(tech, {"run_as_system": "yes", "payload": 'bad"path'})
         self.assertTrue(any("payload" in e for e in tech.validate(bad2, "install")))
+
+    def test_onedrive_dll(self):
+        tech, params, script = self._preview(
+            "win-onedrive-dll", "install",
+            {
+                "name": "od",
+                "dir": "C:\\Users\\bob\\AppData\\Local\\Microsoft\\OneDrive\\26.007.0112.0002\\",
+                "payload": r"C:\Tools\payload.dll",
+            },
+        )
+        self.assertIn("taskkill /f /im UserOOBEBroker.exe", script)
+        self.assertIn("taskkill /f /im FileCoAuth.exe", script)
+        self.assertIn("taskkill /f /im OneDrive.exe", script)
+        self.assertIn(r"26.007.0112.0002\FileCoAuthLib64.dll.sairento-bak", script)
+        self.assertIn(r'copy /y "C:\Tools\payload.dll"', script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn(r"move /y", remove)  # restore from backup
+        verify = tech.verify_steps(None, params)[0].command
+        self.assertIn("if exist", verify)
+
+        # dir is required for install and remove (identity param)
+        bad, _ = resolve_params(tech, {"payload": r"C:\Tools\payload.dll"})
+        self.assertTrue(any("dir" in e for e in tech.validate(bad, "install")))
+        self.assertTrue(any("dir" in e for e in tech.validate(bad, "remove")))
+        # 32-bit DLL name accepted, wrong names rejected
+        ok32, _ = resolve_params(tech, {"dir": "C:\\od", "dll": "FileCoAuthLib.dll"})
+        self.assertEqual(tech.validate(ok32, "install"), [])
+        bad_dll, _ = resolve_params(tech, {"dir": "C:\\od", "dll": "evil.dll"})
+        self.assertTrue(any("dll" in e for e in tech.validate(bad_dll, "install")))
+
+    def test_com_hijack(self):
+        tech, params, script = self._preview(
+            "win-com-hijack", "install",
+            {"name": "ctx", "payload": r"C:\Tools\payload.dll", "target": "both"},
+        )
+        self.assertIn(r"HKCU\Software\Classes\CLSID\{B7C4A9F2-3D61-4E88-9A2C-5F1D0B7E4A63}", script)
+        self.assertIn(r"InprocServer32", script)
+        self.assertIn(r'/v "ThreadingModel" /t REG_SZ /d "Both"', script)
+        self.assertIn(r"\*\shellex\ContextMenuHandlers\ctx", script)
+        self.assertIn(r"Directory\background\shellex\ContextMenuHandlers\ctx", script)
+        # files-only target skips the background hook
+        files_only, _ = resolve_params(tech, {"name": "ctx", "target": "files"})
+        files_script = preview_script(tech, "install", files_only)
+        self.assertIn(r"\*\shellex", files_script)
+        self.assertNotIn("Directory\\background", files_script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn(r'reg delete "HKCU\Software\Classes\CLSID\{B7C4A9F2-3D61-4E88-9A2C-5F1D0B7E4A63}" /f', remove)
+        # CLSID without braces is normalized
+        bare, _ = resolve_params(tech, {"clsid": "B7C4A9F2-3D61-4E88-9A2C-5F1D0B7E4A63"})
+        bare_script = preview_script(tech, "install", bare)
+        self.assertIn("{B7C4A9F2-3D61-4E88-9A2C-5F1D0B7E4A63}", bare_script)
+        bad, _ = resolve_params(tech, {"clsid": "not-a-guid"})
+        self.assertTrue(any("clsid" in e for e in tech.validate(bad, "install")))
+        bad2, _ = resolve_params(tech, {"target": "maybe"})
+        self.assertTrue(any("target" in e for e in tech.validate(bad2, "install")))
 
 
 class LiveLinuxTests(unittest.TestCase):
@@ -779,13 +849,13 @@ class TuiTests(unittest.TestCase):
             try:
                 out = self._step(app, "", 0.8)
                 self.assertIn("filter: linux", out)
-                self.assertIn("7/24", out)
+                self.assertIn("7/26", out)
                 out = self._step(app, "a")
                 self.assertIn("filter: all", out)
-                self.assertIn("24/24", out)
+                self.assertIn("26/26", out)
                 out = self._step(app, "a")
                 self.assertIn("filter: windows", out)
-                self.assertIn("17/24", out)
+                self.assertIn("19/26", out)
                 out = self._step(app, "a")
                 self.assertIn("filter: linux", out)
                 out = self._step(app, "a" + "j" * 4, 0.6)  # all -> win-run-hkcu
@@ -835,7 +905,7 @@ class TuiTests(unittest.TestCase):
                 self._step(app, "", 0.8)
                 out = self._step(app, "\x1b[<0;17;2M", 0.5)  # click Windows tab
                 self.assertIn("filter: windows", out)
-                self.assertIn("17/24", out)
+                self.assertIn("19/26", out)
                 out = self._step(app, "\x1b[<0;20;5M", 0.5)  # click first row -> inputs
                 self.assertIn("win-env-var", out)
                 self.assertIn("payload", out)
