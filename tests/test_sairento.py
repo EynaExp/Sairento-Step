@@ -33,6 +33,8 @@ from sairento.core.registry import get_technique, get_techniques  # noqa: E402
 EXPECTED_IDS = {
     "linux-cron-system",
     "linux-cron-user",
+    "linux-ld-preload",
+    "linux-pam",
     "linux-profile-d",
     "linux-shell-rc",
     "linux-systemd-system",
@@ -44,13 +46,16 @@ EXPECTED_IDS = {
     "win-env-var",
     "win-ifeo",
     "win-netsh",
+    "win-office-addin",
     "win-onedrive-dll",
+    "win-powershell-profile",
     "win-protocol-handler",
     "win-run-hkcu",
     "win-run-hklm",
     "win-schtask",
     "win-screensaver",
     "win-service",
+    "win-silentprocessexit",
     "win-startup-folder",
     "win-update-injector",
     "win-url-file",
@@ -81,6 +86,9 @@ def write_shim(bindir: str, name: str, script: str) -> None:
 EXTRA_PARAMS = {
     "win-onedrive-dll": {"dir": "C:\\OneDrive\\26.007.0112.0002"},
     "win-com-hijack": {"clsid": "{B7C4A9F2-3D61-4E88-9A2C-5F1D0B7E4A63}"},
+    # payload is a path (not a command) for these two
+    "linux-ld-preload": {"payload": "/tmp/sairento.so"},
+    "linux-pam": {"payload": "/tmp/sairento-pam.sh"},
 }
 
 
@@ -96,8 +104,8 @@ class RegistryTests(unittest.TestCase):
         ids = [t.id for t in techs]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(set(ids), EXPECTED_IDS)
-        self.assertEqual(len([t for t in techs if t.platform == "linux"]), 7)
-        self.assertEqual(len([t for t in techs if t.platform == "windows"]), 19)
+        self.assertEqual(len([t for t in techs if t.platform == "linux"]), 9)
+        self.assertEqual(len([t for t in techs if t.platform == "windows"]), 22)
 
     def test_every_technique_has_metadata(self):
         for tech in get_techniques():
@@ -150,7 +158,7 @@ class ScriptGenerationTests(unittest.TestCase):
                 if tech.platform == "linux":
                     self.assertTrue(script.startswith("#!/usr/bin/env bash"))
                     self.assertIn("set -euo pipefail", script)
-                    if action == "install":
+                    if action == "install" and tech.id not in ("linux-ld-preload", "linux-pam"):
                         self.assertIn("echo test-payload", script)
                     if tech.privilege == "root":
                         self.assertIn("EUID", script)
@@ -195,6 +203,79 @@ class ScriptGenerationTests(unittest.TestCase):
         self.assertEqual(len(written), 1)
         self.assertEqual(written[0][0], "remove")
         self.assertTrue(any("payload" in e for e in errors))
+
+
+class NewAdvancedTechniqueTests(unittest.TestCase):
+    """Static validation and script-generation tests for the v3.2 additions."""
+
+    def _preview(self, tech_id, action, raw=None):
+        tech = get_technique(tech_id)
+        params, errors = resolve_params(tech, raw or {})
+        self.assertEqual(errors, [])
+        return tech, params, preview_script(tech, action, params)
+
+    def test_ld_preload(self):
+        tech, params, script = self._preview(
+            "linux-ld-preload", "install", {"payload": "/tmp/evil.so"}
+        )
+        self.assertIn("/etc/ld.so.preload", script)
+        self.assertIn("/tmp/evil.so", script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn("grep -vxF", remove)
+        bad, _ = resolve_params(tech, {"payload": "relative.so"})
+        self.assertTrue(any("payload" in e for e in tech.validate(bad, "install")))
+
+    def test_pam_exec(self):
+        tech, params, script = self._preview(
+            "linux-pam", "install", {"payload": "/tmp/pam.sh"}
+        )
+        self.assertIn("pam_exec.so", script)
+        self.assertIn("auth optional", script)
+        self.assertIn("# >>> sairento:sairento >>>", script)
+        self.assertIn("/etc/pam.d/common-auth", script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn("# <<< sairento:sairento <<<", remove)
+        bad, _ = resolve_params(tech, {"payload": "/tmp/with space.sh"})
+        self.assertTrue(any("payload" in e for e in tech.validate(bad, "install")))
+
+    def test_silent_process_exit(self):
+        tech, params, script = self._preview(
+            "win-silentprocessexit", "install",
+            {"target": "notepad.exe", "payload": r"C:\Tools\payload.exe"},
+        )
+        self.assertIn("Image File Execution Options", script)
+        self.assertIn("SilentProcessExit", script)
+        self.assertIn("MonitorProcess", script)
+        self.assertIn("ReportingMode", script)
+        self.assertIn(r"notepad.exe\SilentProcessExit", script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn("reg delete", remove)
+        bad, _ = resolve_params(tech, {"target": "notepad"})
+        self.assertTrue(any("target" in e for e in tech.validate(bad, "install")))
+
+    def test_powershell_profile(self):
+        tech, params, script = self._preview(
+            "win-powershell-profile", "install",
+            {"payload": r"cmd /c echo pwned >> C:\Tools\proof.txt"},
+        )
+        self.assertIn("Microsoft.PowerShell_profile.ps1", script)
+        self.assertIn("# sairento:sairento", script)
+        self.assertIn("findstr", script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn("findstr /v", remove)
+        bad, _ = resolve_params(tech, {"payload": 'echo "x"'})
+        self.assertTrue(any("payload" in e for e in tech.validate(bad, "install")))
+
+    def test_office_addin(self):
+        tech, params, script = self._preview(
+            "win-office-addin", "install", {"payload": r"C:\Tools\evil.dll"}
+        )
+        self.assertIn(r"%APPDATA%\Microsoft\Word\STARTUP", script)
+        self.assertIn("sairento.wll", script)
+        self.assertIn("copy /y", script)
+        remove = preview_script(tech, "remove", params)
+        self.assertIn("del /f /q", remove)
+        self.assertIn("sairento.wll", remove)
 
 
 class LegacyWindowsTechniqueTests(unittest.TestCase):
@@ -743,7 +824,7 @@ class CliTests(unittest.TestCase):
         proc = self._run("list", "--platform", "linux", "--json")
         self.assertEqual(proc.returncode, 0)
         data = json.loads(proc.stdout)
-        self.assertEqual(len(data), 7)
+        self.assertEqual(len(data), 9)
         proc = self._run("show", "linux-shell-rc")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("rcfile", proc.stdout)
@@ -804,7 +885,7 @@ class TuiTests(unittest.TestCase):
             try:
                 out = self._step(app, "", 0.8)
                 self.assertIn("SAIRENTO-STEP", out)
-                self._step(app, "j")  # linux-shell-rc (sorted by difficulty, id)
+                self._step(app, "jj")  # linux-shell-rc (sorted by difficulty, id)
                 out = self._step(app, "\r")  # enter inputs
                 self.assertIn("linux-shell-rc", out)
                 self.assertIn("payload", out)
@@ -849,16 +930,16 @@ class TuiTests(unittest.TestCase):
             try:
                 out = self._step(app, "", 0.8)
                 self.assertIn("filter: linux", out)
-                self.assertIn("7/26", out)
+                self.assertIn("9/31", out)
                 out = self._step(app, "a")
                 self.assertIn("filter: all", out)
-                self.assertIn("26/26", out)
+                self.assertIn("31/31", out)
                 out = self._step(app, "a")
                 self.assertIn("filter: windows", out)
-                self.assertIn("19/26", out)
+                self.assertIn("22/31", out)
                 out = self._step(app, "a")
                 self.assertIn("filter: linux", out)
-                out = self._step(app, "a" + "j" * 4, 0.6)  # all -> win-run-hkcu
+                out = self._step(app, "a" + "j" * 6, 0.6)  # all -> win-run-hkcu
                 self.assertIn("win-run-hkcu", out)
                 self._step(app, "\r")
                 self._step(app, "\r\r\r", 0.7)  # accept defaults -> commands
@@ -878,7 +959,7 @@ class TuiTests(unittest.TestCase):
             app = self._app(td)
             try:
                 self._step(app, "", 0.8)
-                self._step(app, "j")
+                self._step(app, "jj")  # linux filter: row 2 = linux-shell-rc
                 self._step(app, "\r")
                 out = self._step(app, "\r\r\r", 0.7)
                 self.assertIn("linux-shell-rc [install] commands", out)
@@ -905,7 +986,7 @@ class TuiTests(unittest.TestCase):
                 self._step(app, "", 0.8)
                 out = self._step(app, "\x1b[<0;17;2M", 0.5)  # click Windows tab
                 self.assertIn("filter: windows", out)
-                self.assertIn("19/26", out)
+                self.assertIn("22/31", out)
                 out = self._step(app, "\x1b[<0;20;5M", 0.5)  # click first row -> inputs
                 self.assertIn("win-env-var", out)
                 self.assertIn("payload", out)

@@ -80,6 +80,8 @@ BEST_FOR = {
     "linux-systemd-system": "service at boot (root)",
     "linux-xdg-autostart": "GUI login (user)",
     "linux-profile-d": "all login shells (root)",
+    "linux-ld-preload": "every dynamic proc (root)",
+    "linux-pam": "every auth event (root)",
     "win-run-hkcu": "easy, user logon",
     "win-run-hklm": "all users (admin)",
     "win-env-var": "user logon, no admin",
@@ -99,6 +101,9 @@ BEST_FOR = {
     "win-update-injector": "fake Windows Update (admin)",
     "win-onedrive-dll": "stealth, Office trigger",
     "win-com-hijack": "right-click trigger (user)",
+    "win-silentprocessexit": "exe exit trigger (admin)",
+    "win-powershell-profile": "PS startup, no admin",
+    "win-office-addin": "Word launch (user)",
 }
 QUICK_PICKS = {"linux-shell-rc", "linux-cron-user", "win-run-hkcu", "win-schtask", "win-startup-folder"}
 

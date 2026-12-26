@@ -5,7 +5,7 @@
 Sairento-Step v3.0.0 is a zero-dependency Python framework (stdlib only) with:
 
 - an **ANSI terminal UI (TUI)** with technique browser, parameter editor, script preview, live actions, status checks and action history,
-- **Linux persistence techniques** (7) and **Windows persistence techniques** (19) in one framework behind one registry,
+- **Linux persistence techniques** (9) and **Windows persistence techniques** (22) in one framework behind one registry,
 - **persist script generation**: render any technique to a standalone install/remove `.sh` or `.bat` for the target platform, from any host,
 - built-in **verify / remove** and **JSONL logging**,
 - the original **v2.0 pure-batch suite** `Sairento-Step.bat` kept intact for dependency-free Windows use.
@@ -126,6 +126,8 @@ Non-interactive shells fall back to the CLI (`list`).
 | `linux-shell-rc` | Linux | user | easy   | Marked block appended to `$HOME/.bashrc` (or `rcfile` param) |
 | `linux-xdg-autostart` | Linux | user | easy   | `.desktop` entry in `~/.config/autostart/` + wrapper |
 | `linux-profile-d` | Linux | root | medium | `/etc/profile.d/sairento-<name>.sh` for all login shells |
+| `linux-ld-preload` | Linux | root | easy | Adds a shared-library path to `/etc/ld.so.preload`; its constructor runs in every dynamically linked process |
+| `linux-pam` | Linux | root | hard | Marked `pam_exec.so` block in a PAM config (default Debian `common-auth`); runs on every authentication |
 | `win-run-hkcu` | Windows | user | easy   | HKCU `Run` value pointing at a launcher in `%LOCALAPPDATA%\Sairento\` |
 | `win-run-hklm` | Windows | admin | medium | HKLM `Run` value pointing at a launcher in `%ProgramData%\Sairento\` |
 | `win-env-var` | Windows | user | easy   | `HKCU\Environment` value (default `UserInitMprLogonScript`) = payload path |
@@ -145,6 +147,9 @@ Non-interactive shells fall back to the CLI (`list`).
 | `win-update-injector` | Windows | admin | expert | Fake Windows Update: backs up and proxies `System32\MusUpdateHandlers.dll`, optionally patches en-US MUI to "Install Update"; clicking runs downloaded/local payload |
 | `win-onedrive-dll` | Windows | user | hard | Replaces OneDrive's `FileCoAuthLib64.dll` with a payload DLL; signed `FileCoAuth.exe` loads it without a signature check (OneDrive/Office trigger, loader hidden from Task Manager) |
 | `win-com-hijack` | Windows | user | hard | HKCU CLSID with `InprocServer32` = payload DLL + Explorer context-menu hook (right-click files or desktop/folder background) |
+| `win-silentprocessexit` | Windows | admin | hard | IFEO `SilentProcessExit` + `MonitorProcess`: launches the monitor when the target executable exits |
+| `win-powershell-profile` | Windows | user | easy | Marked line appended to PowerShell `$PROFILE`; runs every time PowerShell starts |
+| `win-office-addin` | Windows | user | medium | Copies the payload DLL into Word's `STARTUP` folder as a `.wll` add-in (auto-loaded at Word startup) |
 
 Every technique has parameters with sensible defaults (demo payload included) and supports
 install, verify and remove. `remove`/`status` only need the identity parameters (`name`, and
